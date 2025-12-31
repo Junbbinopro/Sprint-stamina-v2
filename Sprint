@@ -1,0 +1,161 @@
+---------------------- CẤU HÌNH
+local SprintBoost = 5 
+local CameraEffect = true
+local FOV_Base = 70    
+local FOV_Max = 90     
+
+-- STAMINA
+local MaxStamina = 100
+local CurrentStamina = 100
+local StaminaDecrease = 15
+local StaminaRecover = 10
+local isSprinting = false
+
+-- NGƯỠNG
+local LowStaminaThreshold = 0.25 -- 25%
+local StopEffectThreshold = 0.4  -- 40%
+
+---------------------- SERVICES
+local cas = game:GetService("ContextActionService")
+local player = game:GetService("Players").LocalPlayer
+local char = player.Character or player.CharacterAdded:Wait()
+local Humanoid = char:WaitForChild("Humanoid")
+local Camera = workspace.CurrentCamera
+local TweenService = game:GetService("TweenService")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+
+local BaseSpeedAtPress = 16 
+
+---------------------- GUI STAMINA
+local screenGui = Instance.new("ScreenGui", player.PlayerGui)
+screenGui.Name = "StaminaGui"
+
+local barBackground = Instance.new("Frame", screenGui)
+barBackground.Size = UDim2.new(0, 250, 0, 18)
+barBackground.Position = UDim2.new(0.5, -125, 0.9, 0)
+barBackground.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+barBackground.BorderSizePixel = 0
+
+local barFill = Instance.new("Frame", barBackground)
+barFill.Size = UDim2.new(1, 0, 1, 0)
+barFill.BackgroundColor3 = Color3.fromRGB(0, 255, 255)
+barFill.BorderSizePixel = 0
+
+---------------------- ÂM THỞ
+local BreathingSound = Instance.new("Sound")
+BreathingSound.SoundId = "rbxassetid://8258601891"
+BreathingSound.Looped = true
+BreathingSound.Volume = 0
+BreathingSound.Parent = char:WaitForChild("HumanoidRootPart")
+
+---------------------- HIỆU ỨNG MỜ
+local Blur = Instance.new("BlurEffect")
+Blur.Size = 0
+Blur.Parent = Lighting
+
+local Color = Instance.new("ColorCorrectionEffect")
+Color.Brightness = 0
+Color.Contrast = 0
+Color.Parent = Lighting
+
+---------------------- LOGIC SPRINT
+local function SetSprinting(sprint)
+	if isSprinting == sprint then return end
+	
+	if sprint then
+		BaseSpeedAtPress = Humanoid.WalkSpeed
+		isSprinting = true
+	else
+		isSprinting = false
+		Humanoid.WalkSpeed = BaseSpeedAtPress
+		TweenService:Create(Camera, TweenInfo.new(0.4), {
+			FieldOfView = FOV_Base
+		}):Play()
+	end
+end
+
+local function toggleSprint()
+	if not isSprinting and CurrentStamina > 10 then
+		SetSprinting(true)
+	else
+		SetSprinting(false)
+	end
+end
+
+---------------------- INPUT
+UIS.InputBegan:Connect(function(key, gp)
+	if gp then return end
+	if key.KeyCode == Enum.KeyCode.LeftShift then
+		toggleSprint()
+	end
+end)
+
+cas:BindAction("Sprint", function(_, state)
+	if state == Enum.UserInputState.Begin then
+		toggleSprint()
+	end
+end, true)
+
+cas:SetPosition("Sprint", UDim2.new(.15, 0, .45, 0))
+cas:SetTitle("Sprint", "Chạy")
+local sprintButton = cas:GetButton("Sprint")
+if sprintButton then
+	sprintButton.Size = UDim2.new(0.3, 0, 0.3, 0)
+	sprintButton.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+end
+
+---------------------- HEARTBEAT
+local counter = 0
+
+RunService.Heartbeat:Connect(function(dt)
+	local isMoving = Humanoid.MoveDirection.Magnitude > 0
+	
+	if isSprinting and isMoving then
+		Humanoid.WalkSpeed = BaseSpeedAtPress + SprintBoost
+		
+		if CameraEffect then
+			counter += dt * 10
+			Camera.FieldOfView = FOV_Max + math.sin(counter) * 2
+		end
+		
+		CurrentStamina = math.max(0, CurrentStamina - (StaminaDecrease * dt))
+		if CurrentStamina <= 0 then
+			SetSprinting(false)
+		end
+	else
+		counter = 0
+		CurrentStamina = math.min(MaxStamina, CurrentStamina + (StaminaRecover * dt))
+	end
+
+	-- BAR
+	barFill.Size = UDim2.new(CurrentStamina / MaxStamina, 0, 1, 0)
+
+	-- % STAMINA
+	local percent = CurrentStamina / MaxStamina
+
+	-- ÂM THỞ
+	if percent <= LowStaminaThreshold then
+		if not BreathingSound.IsPlaying then
+			BreathingSound:Play()
+		end
+		BreathingSound.Volume = math.clamp(1 - percent, 0.3, 1)
+	else
+		if percent >= StopEffectThreshold then
+			BreathingSound:Stop()
+		end
+	end
+
+	-- HIỆU ỨNG MỜ + TỐI
+	if percent < StopEffectThreshold then
+		local intensity = math.clamp(1 - (percent / StopEffectThreshold), 0, 1)
+		Blur.Size = intensity * 24
+		Color.Brightness = -intensity * 0.25
+		Color.Contrast = intensity * 0.15
+	else
+		Blur.Size = 0
+		Color.Brightness = 0
+		Color.Contrast = 0
+	end
+end)
